@@ -69,7 +69,7 @@ unless `ALLOW_UNAUTHENTICATED=true` is set, which accepts any POST.
 | `LISTEN_ADDR` | `:8514` | HTTP listen address |
 | `SYSLOG_ADDR` | — (**required**) | collector `host:port` |
 | `SYSLOG_NETWORK` | `tcp` | `tcp` or `udp` |
-| `SYSLOG_TLS` | `false` | wrap a `tcp` connection in (verified) TLS |
+| `SYSLOG_TLS` | `false` | `true` wraps a `tcp` connection in (verified) TLS; any value other than `true`, `false` or empty stops startup |
 | `APP_NAME` | `gameplane-audit` | RFC 5424 `APP-NAME` |
 | `FACILITY` | `local0` | `kern`/`user`/`daemon`/`auth`/…/`local0`–`local7` |
 | `SEVERITY` | `info` | `emerg`/`alert`/`crit`/`err`/`warning`/`notice`/`info`/`debug` |

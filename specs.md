@@ -48,7 +48,7 @@ Single flat package (`main`), split by concern:
 **Transports:**
 - TCP (RFC 6587 octet-counting framing): `<decimal-length> <message>`, reliable for audit trails
 - UDP: bare message, one datagram per record
-- TLS: wraps TCP in verified TLS 1.2+; `SYSLOG_TLS=true` (requires `SYSLOG_NETWORK=tcp`)
+- TLS: wraps TCP in verified TLS 1.2+; `SYSLOG_TLS=true` (requires `SYSLOG_NETWORK=tcp`). `SYSLOG_TLS` must be `true`, `false` or empty: any other value (such as `TRUE` or `yes`) stops startup, so a typo cannot silently send records in plaintext
 
 **Auth:**
 - Optional bearer token: if `AUTH_HEADER` environment variable is set, the HTTP request `Authorization` header must match exactly (constant-time comparison of SHA-256 digests); without it the relay refuses to start unless `ALLOW_UNAUTHENTICATED=true`, which accepts any POST

@@ -36,7 +36,11 @@ func run(cfg config) error {
 }
 
 func main() {
-	if err := run(loadConfig()); err != nil {
+	err := checkEnv()
+	if err == nil {
+		err = run(loadConfig())
+	}
+	if err != nil {
 		slog.Error("audit-syslog-bridge exited", "err", err)
 		os.Exit(1)
 	}
