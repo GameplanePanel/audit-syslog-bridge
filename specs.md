@@ -64,7 +64,7 @@ Single flat package (`main`), split by concern:
 
 ## Dependencies
 
-**Go 1.27.5** (`go.mod` minimum and the `golang:1.27.5-alpine` image builder, for the GO-2026-7051 standard library fix), own `go.mod` (not part of Gameplane's `go.work`)
+**Go 1.27.5** (`toolchain go1.27.5` in `go.mod` and the `golang:1.27.5-alpine` image builder, for the GO-2026-7051 standard library fix; the `go` minimum stays 1.27.4 so Gameplane's dev containers, which build with `GOTOOLCHAIN=local`, still compile it), own `go.mod` (not part of Gameplane's `go.work`)
 
 **Imports:** stdlib only (`crypto/tls`, `net`, `net/http`, `log/slog`, `sync`, `time`, `context`, etc.). No external dependencies.
 
