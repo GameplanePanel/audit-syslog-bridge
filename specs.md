@@ -2,7 +2,7 @@
 
 > This repository is checked out as the `audit-syslog-bridge/` submodule of [GameplanePanel/Gameplane](https://github.com/GameplanePanel/Gameplane). Paths such as `docs/`, `operator/`, `api/`, `charts/` and `web/` below refer to that repository.
 
-**Status:** pre-v1 (v0.4.1)  
+**Status:** pre-v1 (ships with Gameplane v0.6.1)  
 **Module / package:** `github.com/GameplanePanel/gameplane/audit-syslog-bridge`
 
 ## Purpose
@@ -25,7 +25,16 @@ NOT Gameplane-specific — forwards the received JSON body verbatim as the syslo
 
 ## Directory & package layout
 
-Single flat package (`main`): `main.go` (relay + config + server logic), `bridge_test.go` (unit tests covering HTTP handler, syslog framing, config validation, TCP/UDP forwarding, auth, reconnection, write-deadline enforcement), `go.mod` (workspace-linked, stdlib-only), `Dockerfile`, `README.md`.
+Single flat package (`main`), split by concern:
+
+- `main.go`: package doc, `Version`, `run` (signal wiring) and `main`
+- `config.go`: environment variable names and defaults, `config`, `loadConfig`, `envOr`, `requireAuth`
+- `syslog.go`: facility/severity tables, RFC 5424 field validation, `buildSyslog` (header + control-character scrub), `frameFor` (RFC 6587 octet counting)
+- `forwarder.go`: the collector connection (`forwarder`: lazy dial, reuse, liveness probe, one reconnect, per-frame write deadline)
+- `server.go`: intake limits and timeouts, `server`/`newServer` (config validation), the HTTP handler and `/healthz`, `authMatches`, `serve`/`newHTTPServer`
+- `peek_linux.go` / `peek_other.go`: non-blocking `MSG_PEEK` liveness check on Linux, stub elsewhere
+- Tests: `bridge_test.go` (end-to-end handler, forwarder and lifecycle tests) plus one `<file>_test.go` per source file above (`config_test.go`, `syslog_test.go`, `forwarder_test.go`, `server_test.go`, `peek_linux_test.go`)
+- `go.mod` (own module, not in Gameplane's `go.work`; stdlib only), `Dockerfile` (built from the Gameplane repository root), `README.md`
 
 ## External interface / contracts
 
@@ -55,7 +64,7 @@ Single flat package (`main`): `main.go` (relay + config + server logic), `bridge
 
 ## Dependencies
 
-**Go 1.27**, own `go.mod` (not part of Gameplane's `go.work`)
+**Go 1.27.5** (`go.mod` minimum and the `golang:1.27.5-alpine` image builder, for the GO-2026-7051 standard library fix), own `go.mod` (not part of Gameplane's `go.work`)
 
 **Imports:** stdlib only (`crypto/tls`, `net`, `net/http`, `log/slog`, `sync`, `time`, `context`, etc.). No external dependencies.
 
@@ -68,7 +77,7 @@ Single flat package (`main`): `main.go` (relay + config + server logic), `bridge
 
 ## Testing & coverage
 
-**Coverage gate:** 70% (`.testcoverage.yml`). Tests cover HTTP handler (methods, auth, empty body), RFC 5424 framing, APP-NAME/HOSTNAME/facility/severity validation, TCP/UDP forward, connection reuse, reconnect after the collector closes the connection (plain TCP and TLS), reconnect-after-write-failure, write deadline enforcement, forward-failure 502 (including a collector that has gone away), the intake read bound, graceful shutdown on context cancel, and env-var defaults. Uncovered: `main()`/`run()` process signal handling (ListenAndServe + SIGTERM), which is not unit-testable; ~30% gap is acceptable and noted in the gate comment.
+**Coverage gate:** 70% (`.testcoverage.yml`). Tests cover HTTP handler (methods, auth, empty body), RFC 5424 framing, APP-NAME/HOSTNAME/facility/severity validation, TCP/UDP forward, connection reuse, reconnect after the collector closes the connection (plain TCP and TLS), reconnect-after-write-failure, write deadline enforcement, forward-failure 502 (including a collector that has gone away), the intake read bound, graceful shutdown on context cancel, listen errors, env-var defaults and every variable read, the PRI computation, and the Linux socket peek (idle, pending data, peer close, TLS unwrap). Uncovered: `main()`/`run()` process signal handling (ListenAndServe + SIGTERM), which is not unit-testable; ~30% gap is acceptable and noted in the gate comment.
 
 ## References
 
