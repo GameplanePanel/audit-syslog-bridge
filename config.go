@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"time"
@@ -22,8 +23,12 @@ const (
 )
 
 // envTrue is the only value that turns a boolean switch (SYSLOG_TLS,
-// ALLOW_UNAUTHENTICATED) on; anything else, including "TRUE" or "1", is off.
-const envTrue = "true"
+// ALLOW_UNAUTHENTICATED) on. checkEnv refuses any SYSLOG_TLS value other than
+// envTrue, envFalse or empty, so a typo cannot silently mean plaintext.
+const (
+	envTrue  = "true"
+	envFalse = "false"
+)
 
 // Collector transports accepted in SYSLOG_NETWORK.
 const (
@@ -73,6 +78,18 @@ func loadConfig() config {
 		allowUnauth: envOr(envAllowUnauth, "") == envTrue,
 		dialTimeout: defaultDialTimeout,
 		readTimeout: defaultReadTimeout,
+	}
+}
+
+// checkEnv rejects environment values that loadConfig would otherwise read
+// silently as "off". SYSLOG_TLS must be true, false or empty: a value such as
+// "TRUE" or "yes" used to fall back to plaintext without a warning.
+func checkEnv() error {
+	switch v := os.Getenv(envSyslogTLS); v {
+	case "", envTrue, envFalse:
+		return nil
+	default:
+		return fmt.Errorf("SYSLOG_TLS must be true or false, got %q", v)
 	}
 }
 

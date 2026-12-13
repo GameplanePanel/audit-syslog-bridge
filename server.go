@@ -49,7 +49,7 @@ type server struct {
 
 func newServer(cfg config) (*server, error) {
 	if cfg.syslogAddr == "" {
-		return nil, errors.New("SYSLOG_ADDR (-syslog-addr) is required")
+		return nil, errors.New("SYSLOG_ADDR is required")
 	}
 	if cfg.network != networkTCP && cfg.network != networkUDP {
 		return nil, fmt.Errorf("SYSLOG_NETWORK must be tcp or udp, got %q", cfg.network)
