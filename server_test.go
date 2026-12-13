@@ -108,6 +108,11 @@ func TestHandle_TCPRecordIsOctetCounted(t *testing.T) {
 	if err != nil {
 		t.Fatalf("newServer: %v", err)
 	}
+	t.Cleanup(func() {
+		if s.fwd.conn != nil {
+			_ = s.fwd.conn.Close()
+		}
+	})
 	rr := httptest.NewRecorder()
 	req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/", strings.NewReader("  {\"a\":1}\n"))
 	s.handle(rr, req)
@@ -166,7 +171,10 @@ func TestServe_ListenErrorIsReturned(t *testing.T) {
 	select {
 	case err := <-done:
 		if err == nil {
-			t.Fatal("serve on an invalid listen address returned nil")
+			t.Fatal("serve on a listen address in use returned nil")
+		}
+		if !strings.Contains(err.Error(), "address already in use") {
+			t.Errorf("serve err = %v, want address already in use", err)
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("serve did not return a listen error")

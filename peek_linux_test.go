@@ -11,7 +11,7 @@ import (
 )
 
 // tcpPair returns the two ends of a loopback TCP connection.
-func tcpPair(t *testing.T) (client, server net.Conn) {
+func tcpPair(t *testing.T) (client, peer net.Conn) {
 	t.Helper()
 	lc := &net.ListenConfig{}
 	ln, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
@@ -33,15 +33,15 @@ func tcpPair(t *testing.T) (client, server net.Conn) {
 	if err != nil {
 		t.Fatalf("dial: %v", err)
 	}
-	server, ok := <-accepted
+	peer, ok := <-accepted
 	if !ok {
 		t.Fatal("accept failed")
 	}
 	t.Cleanup(func() {
 		_ = client.Close()
-		_ = server.Close()
+		_ = peer.Close()
 	})
-	return client, server
+	return client, peer
 }
 
 // waitPeek polls peek until it returns want or a second passes.
@@ -77,8 +77,8 @@ func TestPeek_OpenIdleConnectionIsEmpty(t *testing.T) {
 }
 
 func TestPeek_PendingDataIsPendingAndNotConsumed(t *testing.T) {
-	client, server := tcpPair(t)
-	if _, err := server.Write([]byte("x")); err != nil {
+	client, peer := tcpPair(t)
+	if _, err := peer.Write([]byte("x")); err != nil {
 		t.Fatalf("write: %v", err)
 	}
 	waitPeek(t, client, peekPending)
@@ -91,8 +91,8 @@ func TestPeek_PendingDataIsPendingAndNotConsumed(t *testing.T) {
 }
 
 func TestPeek_PeerCloseIsClosed(t *testing.T) {
-	client, server := tcpPair(t)
-	_ = server.Close()
+	client, peer := tcpPair(t)
+	_ = peer.Close()
 	waitPeek(t, client, peekClosed)
 }
 

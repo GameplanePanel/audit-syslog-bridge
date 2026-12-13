@@ -111,7 +111,7 @@ func TestBuildSyslog_KeepsNonControlUnicode(t *testing.T) {
 func TestFrameFor_CountsBytesNotRunes(t *testing.T) {
 	msg := "é世" // 2 + 3 bytes
 	got := string(frameFor(networkTCP, msg))
-	if want := strconv.Itoa(len(msg)) + " " + msg; got != want || !strings.HasPrefix(got, "5 ") {
+	if want := strconv.Itoa(len(msg)) + " " + msg; got != want || want[:2] != "5 " {
 		t.Errorf("tcp frame = %q, want %q", got, want)
 	}
 }
