@@ -24,7 +24,13 @@ const maxBody = 64 << 10
 // idleTimeout is longer than Go's default client idle timeout (90s), so a Go
 // sender such as the API retires an idle connection before the bridge does.
 // shutdownTimeout bounds the graceful drain once serve's context ends.
+// forwardTimeout bounds the whole forward of one request: the wait for the
+// collector connection, the dial, the write and the one reconnect and retry. It
+// does not rely on the sender cancelling the request, so a sender with no
+// client timeout cannot park requests behind a slow collector. It is twice the
+// Gameplane API's 5 s webhook client timeout, so the API gives up first.
 const (
+	forwardTimeout     = 10 * time.Second
 	defaultReadTimeout = 15 * time.Second
 	headerReadTimeout  = 10 * time.Second
 	idleTimeout        = 120 * time.Second
@@ -45,6 +51,10 @@ type server struct {
 	network    string
 	authHeader string
 	fwd        *forwarder
+
+	// forwardTimeout overrides the package forwardTimeout when positive; tests
+	// set it to keep deadline checks fast. Zero uses the package value.
+	forwardTimeout time.Duration
 }
 
 func newServer(cfg config) (*server, error) {
@@ -118,7 +128,13 @@ func (s *server) handle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	line := buildSyslog(s.pri, time.Now(), s.hostname, s.appName, msg)
-	if err := s.fwd.send(r.Context(), frameFor(s.network, line)); err != nil {
+	timeout := s.forwardTimeout
+	if timeout <= 0 {
+		timeout = forwardTimeout
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), timeout)
+	defer cancel()
+	if err := s.fwd.send(ctx, frameFor(s.network, line)); err != nil {
 		slog.Error("forward to syslog failed", "err", err)
 		http.Error(w, "syslog forward failed", http.StatusBadGateway)
 		return

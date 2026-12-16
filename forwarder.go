@@ -101,13 +101,17 @@ func (f *forwarder) send(ctx context.Context, frame []byte) error {
 			return err
 		}
 	}
-	if err := f.write(frame); err != nil {
-		// The collector may have dropped a long-idle connection; reconnect once.
+	if err := f.write(ctx, frame); err != nil {
+		// The collector may have dropped a long-idle connection; reconnect once,
+		// unless the request's forwarding deadline has already passed.
 		f.dropConn()
+		if ctx.Err() != nil {
+			return fmt.Errorf("write syslog %s/%s: %w", f.network, f.addr, err)
+		}
 		if err := f.dial(ctx); err != nil {
 			return err
 		}
-		if err := f.write(frame); err != nil {
+		if err := f.write(ctx, frame); err != nil {
 			f.dropConn()
 			return fmt.Errorf("write syslog %s/%s: %w", f.network, f.addr, err)
 		}
@@ -166,9 +170,15 @@ func (f *forwarder) alive() bool {
 // write bounds a single frame write with a deadline. Without it, a collector
 // that accepts the TCP connection but stops draining it would block Write
 // forever while holding f.mu, wedging every subsequent audit POST behind the
-// mutex until the pod is restarted.
-func (f *forwarder) write(frame []byte) error {
-	_ = f.conn.SetWriteDeadline(time.Now().Add(f.dialTimeout))
+// mutex until the pod is restarted. The deadline is dialTimeout from now, or
+// ctx's deadline when that comes first, so a write never outlives the request's
+// overall forwarding deadline.
+func (f *forwarder) write(ctx context.Context, frame []byte) error {
+	deadline := time.Now().Add(f.dialTimeout)
+	if dl, ok := ctx.Deadline(); ok && dl.Before(deadline) {
+		deadline = dl
+	}
+	_ = f.conn.SetWriteDeadline(deadline)
 	_, err := f.conn.Write(frame)
 	return err
 }

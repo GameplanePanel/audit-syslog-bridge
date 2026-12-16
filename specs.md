@@ -21,7 +21,7 @@ Optional, schema-agnostic HTTP-JSON → RFC 5424 syslog relay. Sits behind the A
 
 ## Non-goals / boundaries
 
-NOT Gameplane-specific — forwards the received JSON body verbatim as the syslog MSG, so it does not parse or understand the Gameplane audit schema. Works equally well as a generic webhook-to-syslog relay for any source. See README.md for config/run instructions.
+NOT Gameplane-specific — forwards the received JSON body as the syslog MSG without parsing it (surrounding whitespace trimmed, control characters replaced by spaces), so it does not understand the Gameplane audit schema. Works equally well as a generic webhook-to-syslog relay for any source. See README.md for config/run instructions.
 
 ## Directory & package layout
 
@@ -31,9 +31,9 @@ Single flat package (`main`), split by concern:
 - `config.go`: environment variable names and defaults, `config`, `loadConfig`, `envOr`, `requireAuth`
 - `syslog.go`: facility/severity tables, RFC 5424 field validation, `buildSyslog` (header + control-character scrub), `frameFor` (RFC 6587 octet counting)
 - `forwarder.go`: the collector connection (`forwarder`: lazy dial, reuse, liveness probe, one reconnect, per-frame write deadline)
-- `server.go`: intake limits and timeouts, `server`/`newServer` (config validation), the HTTP handler and `/healthz`, `authMatches`, `serve`/`newHTTPServer`
+- `server.go`: intake limits and timeouts, the per-request forwarding deadline, `server`/`newServer` (config validation), the HTTP handler and `/healthz`, `authMatches`, `serve`/`newHTTPServer`
 - `peek_linux.go` / `peek_other.go`: non-blocking `MSG_PEEK` liveness check on Linux, stub elsewhere
-- Tests: `bridge_test.go` (end-to-end handler, forwarder and lifecycle tests) plus one `<file>_test.go` per source file above (`config_test.go`, `syslog_test.go`, `forwarder_test.go`, `server_test.go`, `peek_linux_test.go`)
+- Tests: `bridge_test.go` (end-to-end handler, forwarder and lifecycle tests) plus one `<file>_test.go` per source file above (`config_test.go`, `syslog_test.go`, `forwarder_test.go`, `server_test.go`, `peek_linux_test.go`), `config_check_test.go` (startup checks) and `deadline_test.go` (per-request forwarding deadline)
 - `go.mod` (own module, not in Gameplane's `go.work`; stdlib only), `Dockerfile` (built from the Gameplane repository root), `README.md`
 
 ## External interface / contracts
@@ -55,10 +55,10 @@ Single flat package (`main`), split by concern:
 
 ## Key invariants
 
-- Forwards the received JSON body verbatim (schema-agnostic; does not parse, validate, or understand audit events)
+- Forwards the received JSON body without parsing, validating or understanding it (schema-agnostic). It is not byte for byte: `strings.TrimSpace` removes leading and trailing whitespace (a body empty after that is `400`), and `buildSyslog` replaces every control character with a space (see RFC 5424 below)
 - Prefers TCP over UDP for audit/compliance trails (UDP has no delivery confirmation; TCP surfaces a dead collector as a 502)
 - Connection reuse: lazily dials once, then reuses; before each TCP write a short read probe (5 ms) checks whether the collector has closed the connection, and the bridge redials if it has; on write error, closes and reconnects once before surfacing the error. The probe is best-effort, not a delivery guarantee: a collector close whose FIN/RST lands after the probe goes unnoticed, and one record may then be written into the dead connection (reported as `204`: written to connection, best effort); the next write detects the close and reconnects, returning `204` on successful retry or `502` if the retry fails. Syslog framing has no acknowledgement, so this cannot be closed without a different transport
-- Write deadline per frame (5s default) prevents a collector that accepts but does not drain from blocking indefinitely and wedging the handler behind the connection mutex; a request waiting for that mutex gives up when its request context ends (the wait is cancelled with the request)
+- Write deadline per frame (5s default) prevents a collector that accepts but does not drain from blocking indefinitely and wedging the handler behind the connection mutex; the handler also gives each request an overall forwarding deadline (`forwardTimeout`, 10 s: twice the API's 5 s webhook client timeout) covering the wait for the connection, the dial, the write and the one retry, after which it answers `502`. The deadline does not rely on the sender cancelling; it also caps each write deadline, and no retry starts once it has passed
 - RFC 5424 compliance: formats message as `<PRI>1 TIMESTAMP HOSTNAME APP-NAME PROCID MSGID STRUCTURED-DATA MSG`; replaces every control character (C0, DEL and C1) in the body with a space, so each syslog record is one line and a body cannot inject terminal escapes or extra records; PROCID, MSGID, STRUCTURED-DATA are "-"
 - `APP_NAME` and `SYSLOG_HOSTNAME` are validated at startup the same way `FACILITY`/`SEVERITY` are: each must be 1*max PRINTUSASCII (RFC 5424 %d33-126, no spaces or control bytes), APP-NAME capped at 48 bytes and HOSTNAME at 255 bytes, or `newServer` rejects the config before the process starts serving. An empty value is accepted and rendered as the RFC 5424 nil value `-`; when `SYSLOG_HOSTNAME` is empty the OS hostname is used instead, and an OS hostname that fails the same check (or can't be read) falls back to `-`
 
@@ -72,12 +72,12 @@ Single flat package (`main`), split by concern:
 
 - **Auth boundary:** optional bearer token (`AUTH_HEADER` env var) gates who may inject records (constant-time comparison; required unless `ALLOW_UNAUTHENTICATED=true` opts in to an open intake)
 - **TLS transport:** `SYSLOG_TLS=true` wraps the TCP connection in verified TLS 1.2+, protecting audit events in transit
-- **Trust boundary:** API ← audit-syslog-bridge ← SIEM/syslog collector. The API rate-limits webhook submissions; the bridge forwards verbatim and is stateless, so it does not amplify or replay events
-- **DoS mitigation:** inbound body capped at 64 KiB; each request must arrive in full (headers and body) within 15 s (`http.Server.ReadTimeout`, with a 10 s header bound) and idle keep-alive connections close after 120 s; the per-frame write deadline bounds the collector side, so a misbehaving client/collector cannot wedge the process
+- **Trust boundary:** API ← audit-syslog-bridge ← SIEM/syslog collector. The API rate-limits webhook submissions; the bridge forwards each body once (not parsed; whitespace trimmed and control characters replaced) and is stateless, so it does not amplify or replay events
+- **DoS mitigation:** inbound body capped at 64 KiB; each request must arrive in full (headers and body) within 15 s (`http.Server.ReadTimeout`, with a 10 s header bound) and idle keep-alive connections close after 120 s; the per-frame write deadline and the 10 s per-request forwarding deadline bound the collector side, so a misbehaving client/collector cannot wedge the process
 
 ## Testing & coverage
 
-**Coverage gate:** 70% (`.testcoverage.yml`). Tests cover HTTP handler (methods, auth, empty body), RFC 5424 framing, APP-NAME/HOSTNAME/facility/severity validation, TCP/UDP forward, connection reuse, reconnect after the collector closes the connection (plain TCP and TLS), reconnect-after-write-failure, write deadline enforcement, forward-failure 502 (including a collector that has gone away), the intake read bound, graceful shutdown on context cancel, listen errors, env-var defaults and every variable read, the PRI computation, and the Linux socket peek (idle, pending data, peer close, TLS unwrap). Uncovered: `main()`/`run()` process signal handling (ListenAndServe + SIGTERM), which is not unit-testable; ~30% gap is acceptable and noted in the gate comment.
+**Coverage gate:** 70% (`.testcoverage.yml`). Tests cover HTTP handler (methods, auth, empty body), RFC 5424 framing, APP-NAME/HOSTNAME/facility/severity validation, TCP/UDP forward, connection reuse, reconnect after the collector closes the connection (plain TCP and TLS), reconnect-after-write-failure, write deadline enforcement, the per-request forwarding deadline (502 without sender cancel, write capped by the context deadline, no retry after it), forward-failure 502 (including a collector that has gone away), the intake read bound, graceful shutdown on context cancel, listen errors, env-var defaults and every variable read, the PRI computation, and the Linux socket peek (idle, pending data, peer close, TLS unwrap). Uncovered: `main()`/`run()` process signal handling (ListenAndServe + SIGTERM), which is not unit-testable; ~30% gap is acceptable and noted in the gate comment.
 
 ## References
 
