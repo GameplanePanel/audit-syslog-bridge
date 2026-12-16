@@ -5,8 +5,10 @@
 //
 // It exists so Gameplane's audit webhook sink (which POSTs each audit event as
 // JSON) can reach a syslog/SIEM endpoint, but it is deliberately
-// schema-agnostic: it forwards the received body verbatim as the syslog MSG, so
-// it works for any JSON webhook source, not just audit events.
+// schema-agnostic: it forwards the received body as the syslog MSG without
+// parsing it (only trimming surrounding whitespace and replacing control
+// characters with spaces), so it works for any JSON webhook source, not just
+// audit events.
 //
 // Layout: config.go (environment and startup checks), syslog.go (RFC 5424
 // formatting and RFC 6587 framing), forwarder.go (collector connection),
