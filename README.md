@@ -9,16 +9,21 @@ configured collector (TCP, TCP over TLS, or UDP).
 
 It exists so Gameplane's [audit webhook sink](https://github.com/GameplanePanel/Gameplane/blob/master/docs/install.md#audit-log) can
 reach a syslog/SIEM endpoint, but it is deliberately **schema-agnostic**: it
-forwards the received body verbatim as the syslog `MSG`, so it works for any
-JSON-webhook source, not just audit events. Nothing in it is Gameplane-specific.
+forwards the received body as the syslog `MSG` without parsing it, so it works
+for any JSON-webhook source, not just audit events. Nothing in it is
+Gameplane-specific.
 
 ## Behavior
 
 - `POST /` with a JSON body → forwarded as one syslog record. Returns `204`.
   - TCP uses RFC 6587 octet-counting framing (`<len> <msg>`); UDP sends the bare
     message as one datagram.
-  - The receive time becomes the syslog `TIMESTAMP`; the body becomes `MSG`
-    (collapsed to a single line).
+  - The receive time becomes the syslog `TIMESTAMP`; the body becomes `MSG`.
+    The body is not forwarded byte for byte: leading and trailing whitespace is
+    trimmed, and every control character (C0, DEL and C1, including newlines
+    and tabs) becomes a space, so each event stays one line and cannot inject
+    terminal escapes or extra records. A body that is empty after trimming gets
+    `400`.
 - `GET /healthz` → `200 ok` (for Kubernetes probes).
 - Other methods → `405`; empty body → `400`; a configured-but-mismatched auth
   header → `401`; a failed forward to the collector → `502`.
@@ -33,7 +38,10 @@ to connection). Syslog has no application-level acknowledgement, so this window
 can be narrowed but not closed.
 
 Each inbound request must arrive in full (headers and body) within 15 s, and
-idle keep-alive connections close after 120 s.
+idle keep-alive connections close after 120 s. Forwarding one request (waiting
+for the collector connection, dialing, writing and the one retry) must finish
+within 10 s, or the bridge answers `502`; this does not depend on the sender
+cancelling the request.
 
 ## Transport: prefer TCP
 
