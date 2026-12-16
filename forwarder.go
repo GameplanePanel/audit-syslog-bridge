@@ -77,8 +77,19 @@ func (f *forwarder) dial(ctx context.Context) error {
 
 // dropConn closes the current connection and forgets it, so the next send
 // dials afresh. The close error is irrelevant: the connection is discarded.
+//
+// A TLS connection is closed at the socket, without a close_notify alert:
+// crypto/tls gives that alert its own 5 s write deadline, so after a write
+// timed out against a collector that stopped reading, Close would block on
+// the full socket for another 5 s past the forwarding deadline. Every drop
+// follows a failed write or a collector that already closed, so the alert
+// would not be read anyway.
 func (f *forwarder) dropConn() {
-	_ = f.conn.Close()
+	if tc, ok := f.conn.(*tls.Conn); ok {
+		_ = tc.NetConn().Close()
+	} else {
+		_ = f.conn.Close()
+	}
 	f.conn = nil
 }
 
