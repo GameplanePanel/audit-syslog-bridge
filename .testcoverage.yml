@@ -5,12 +5,12 @@
 # tests cover the syslog framing, config validation, the HTTP handler (TCP/UDP
 # forward, auth, method/body errors, forward failure), and the reconnecting
 # forwarder. The uncovered remainder is main()/run() process wiring
-# (ListenAndServe + signal handling), which isn't unit-testable. Gate below
-# measured; ratchet up as coverage grows.
+# (signal handling), which isn't unit-testable, and a few error branches. The
+# gate sits below the measured 91.6% (2026-12-21); raise it as coverage grows.
 profile: coverage/unit.out
 github-action-output: false
 
 threshold:
   file: 0
   package: 0
-  total: 70
+  total: 85

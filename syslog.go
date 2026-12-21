@@ -100,7 +100,8 @@ func orNil(v string) string {
 // PROCID, MSGID and STRUCTURED-DATA are nil ("-"); MSG carries the JSON body
 // collapsed to a single line so it stays one syslog record. Every control
 // character (C0, DEL and C1) in the body is replaced by a space, so a body
-// cannot inject terminal escapes or extra records.
+// cannot inject terminal escapes or extra records; invalid UTF-8 bytes become
+// U+FFFD.
 func buildSyslog(pri int, ts time.Time, host, app, msg string) string {
 	msg = strings.Map(func(r rune) rune {
 		if isControl(r) {

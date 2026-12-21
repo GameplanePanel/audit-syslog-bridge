@@ -21,9 +21,10 @@ const (
 	peekPending
 )
 
-// livenessProbe is how long send waits for a pending close from the collector
-// before it reuses a stream connection. Collectors never write to a syslog
-// stream, so a read that times out means the connection is still open.
+// livenessProbe is how long alive waits, in its timed-read fallback, for a
+// pending close from the collector before the connection is reused. Collectors
+// never write to a syslog stream, so a read that times out means the connection
+// is still open.
 const livenessProbe = 5 * time.Millisecond
 
 // forwarder ships framed syslog messages over a lazily-dialed, reused
@@ -180,8 +181,8 @@ func (f *forwarder) alive() bool {
 
 // write bounds a single frame write with a deadline. Without it, a collector
 // that accepts the TCP connection but stops draining it would block Write
-// forever while holding f.mu, wedging every subsequent audit POST behind the
-// mutex until the pod is restarted. The deadline is dialTimeout from now, or
+// forever while holding the connection, so every later POST would wait out its
+// whole forwarding deadline and fail. The deadline is dialTimeout from now, or
 // ctx's deadline when that comes first, so a write never outlives the request's
 // overall forwarding deadline.
 func (f *forwarder) write(ctx context.Context, frame []byte) error {
