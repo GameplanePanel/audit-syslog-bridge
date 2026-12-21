@@ -81,8 +81,8 @@ func loadConfig() config {
 	}
 }
 
-// checkEnv rejects environment values that loadConfig would otherwise read
-// silently as "off". SYSLOG_TLS must be true, false or empty: a value such as
+// checkEnv rejects a SYSLOG_TLS value that loadConfig would otherwise silently
+// read as "off". SYSLOG_TLS must be true, false or empty: a value such as
 // "TRUE" or "yes" used to fall back to plaintext without a warning.
 func checkEnv() error {
 	switch v := os.Getenv(envSyslogTLS); v {

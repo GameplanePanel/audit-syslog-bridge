@@ -134,7 +134,14 @@ func (s *server) handle(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), timeout)
 	defer cancel()
-	if err := s.fwd.send(ctx, frameFor(s.network, line)); err != nil {
+	frame := frameFor(s.network, line)
+	if err := s.fwd.send(ctx, frame); err != nil {
+		if errors.Is(err, errRecordTooLarge) {
+			// Permanent for this record: 413 tells the sender not to retry it.
+			slog.Warn("record too large for syslog", "err", err, "bytes", len(frame))
+			http.Error(w, "record too large for a udp datagram", http.StatusRequestEntityTooLarge)
+			return
+		}
 		slog.Error("forward to syslog failed", "err", err)
 		http.Error(w, "syslog forward failed", http.StatusBadGateway)
 		return

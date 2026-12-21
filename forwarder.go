@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -21,14 +22,21 @@ const (
 	peekPending
 )
 
-// livenessProbe is how long send waits for a pending close from the collector
-// before it reuses a stream connection. Collectors never write to a syslog
-// stream, so a read that times out means the connection is still open.
+// livenessProbe is how long alive waits, in its timed-read fallback, for a
+// pending close from the collector before the connection is reused. Collectors
+// never write to a syslog stream, so a read that times out means the connection
+// is still open.
 const livenessProbe = 5 * time.Millisecond
+
+// errRecordTooLarge reports a record that does not fit in one UDP datagram. The
+// write fails the same way every time, so neither the bridge nor the sender
+// should retry it.
+var errRecordTooLarge = errors.New("record too large for one datagram")
 
 // forwarder ships framed syslog messages over a lazily-dialed, reused
 // connection. Writes are serialized; a failed write triggers one reconnect and
-// retry before surfacing the error.
+// retry before surfacing the error, except for a record too large for one UDP
+// datagram, which can never be sent and leaves the socket healthy.
 type forwarder struct {
 	network     string
 	addr        string
@@ -113,6 +121,9 @@ func (f *forwarder) send(ctx context.Context, frame []byte) error {
 		}
 	}
 	if err := f.write(ctx, frame); err != nil {
+		if errors.Is(err, errRecordTooLarge) {
+			return fmt.Errorf("write syslog %s/%s: %w", f.network, f.addr, err)
+		}
 		// The collector may have dropped a long-idle connection; reconnect once,
 		// unless the request's forwarding deadline has already passed.
 		f.dropConn()
@@ -123,7 +134,9 @@ func (f *forwarder) send(ctx context.Context, frame []byte) error {
 			return err
 		}
 		if err := f.write(ctx, frame); err != nil {
-			f.dropConn()
+			if !errors.Is(err, errRecordTooLarge) {
+				f.dropConn()
+			}
 			return fmt.Errorf("write syslog %s/%s: %w", f.network, f.addr, err)
 		}
 	}
@@ -180,10 +193,12 @@ func (f *forwarder) alive() bool {
 
 // write bounds a single frame write with a deadline. Without it, a collector
 // that accepts the TCP connection but stops draining it would block Write
-// forever while holding f.mu, wedging every subsequent audit POST behind the
-// mutex until the pod is restarted. The deadline is dialTimeout from now, or
+// forever while holding the connection, so every later POST would wait out its
+// whole forwarding deadline and fail. The deadline is dialTimeout from now, or
 // ctx's deadline when that comes first, so a write never outlives the request's
 // overall forwarding deadline.
+//
+// A UDP write that fails with EMSGSIZE is returned as errRecordTooLarge.
 func (f *forwarder) write(ctx context.Context, frame []byte) error {
 	deadline := time.Now().Add(f.dialTimeout)
 	if dl, ok := ctx.Deadline(); ok && dl.Before(deadline) {
@@ -191,5 +206,8 @@ func (f *forwarder) write(ctx context.Context, frame []byte) error {
 	}
 	_ = f.conn.SetWriteDeadline(deadline)
 	_, err := f.conn.Write(frame)
+	if f.network == networkUDP && errors.Is(err, syscall.EMSGSIZE) {
+		return fmt.Errorf("%w: %w", errRecordTooLarge, err)
+	}
 	return err
 }
