@@ -26,17 +26,18 @@ Gameplane-specific.
     that is empty after trimming gets `400`.
 - `GET /healthz` → `200 ok` (for Kubernetes probes).
 - Other methods → `405`; empty body or a body over 64 KiB → `400`; a
-  configured-but-mismatched auth header → `401`; a failed forward to the
-  collector → `502`.
+  configured-but-mismatched auth header → `401`; a record too large for one UDP
+  datagram → `413`; any other failed forward to the collector → `502`.
 
 The forwarder reuses a lazily-dialed connection, bounds each write with a
 deadline (so a hung collector can't wedge the relay), and reconnects once on a
-write error. Before it reuses a TCP connection it checks that the collector
-hasn't closed it, and opens a fresh one if it has. This check is best-effort: it
-waits at most a few milliseconds for the collector's close, so a close that
-arrives later can still lose one record while the bridge returns `204` (written
-to connection). Syslog has no application-level acknowledgement, so this window
-can be narrowed but not closed.
+write error (except for a record too large for one UDP datagram). Before it
+reuses a TCP connection it checks that the collector hasn't closed it, and opens
+a fresh one if it has. This check is best-effort: it waits at most a few
+milliseconds for the collector's close, so a close that arrives later can still
+lose one record while the bridge returns `204` (written to connection). Syslog
+has no application-level acknowledgement, so this window can be narrowed but not
+closed.
 
 Each inbound request must arrive in full (headers and body) within 15 s, and
 idle keep-alive connections close after 120 s. Forwarding one request (waiting
@@ -54,8 +55,9 @@ cancelling the request.
   collector as a `502` (→ API `failed`), which is the signal you want.
 - **UDP caps message size.** A record whose JSON body approaches the 64 KiB
   intake limit can exceed the single-datagram ceiling (65,507 bytes over IPv4,
-  syslog header included). The bridge then answers `502` and the record is not
-  sent; TCP streams it fine.
+  syslog header included). The bridge then answers `413` and the record is not
+  sent. The bridge does not retry it and the sender should not either: it can
+  never fit. TCP streams it fine.
 - **TCP (and TLS) can still lose one record after a collector-side close.**
   A 204 means the record was written to the collector connection (best effort;
   the connection may close concurrently and the record be lost). If the
