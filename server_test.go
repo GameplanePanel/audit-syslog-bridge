@@ -163,7 +163,8 @@ func TestServe_ListenErrorIsReturned(t *testing.T) {
 	}
 	defer ln.Close()
 	cfg := config{
-		listen: ln.Addr().String(), syslogAddr: "127.0.0.1:9", network: networkTCP,
+		listen: ln.Addr().String(), health: "127.0.0.1:0", pkiDir: newTestCA(t).folder(t, identityOf("audit-bridge")),
+		syslogAddr: "127.0.0.1:9", network: networkTCP,
 		facility: "local0", severity: "info", dialTimeout: time.Second,
 	}
 	done := make(chan error, 1)

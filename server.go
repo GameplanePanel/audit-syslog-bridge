@@ -158,33 +158,60 @@ func authMatches(got, want string) bool {
 	return subtle.ConstantTimeCompare(g[:], w[:]) == 1
 }
 
-// serve builds the relay and runs the HTTP server until ctx is cancelled (then
-// it drains within shutdownTimeout) or ListenAndServe fails.
+// serve builds the relay and runs its two servers, the intake over mTLS and
+// the health port, until ctx is cancelled (then they drain within
+// shutdownTimeout) or one of them fails.
 func serve(ctx context.Context, cfg config) error {
 	s, err := newServer(cfg)
 	if err != nil {
 		return err
 	}
 	srv := newHTTPServer(cfg, s.routes())
+	if srv.TLSConfig, err = intakeTLS(cfg.pkiDir); err != nil {
+		return err
+	}
+	health := newHealthServer(cfg.health)
 	slog.Info("audit-syslog-bridge listening",
 		"version", Version, "listen", cfg.listen, "syslog", cfg.syslogAddr,
 		"network", cfg.network, "tls", cfg.useTLS, "app", cfg.appName)
 
-	errCh := make(chan error, 1)
-	go func() {
-		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+	errCh := make(chan error, 2)
+	run := func(listen func() error) {
+		if err := listen(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			errCh <- err
 		}
-		close(errCh)
-	}()
+	}
+	go run(func() error { return srv.ListenAndServeTLS("", "") })
+	go run(health.ListenAndServe)
 
+	var failed error
 	select {
-	case err := <-errCh:
-		return err
+	case failed = <-errCh:
 	case <-ctx.Done():
-		shutCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
-		defer cancel()
-		return srv.Shutdown(shutCtx)
+	}
+	shutCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
+	defer cancel()
+	return errors.Join(failed, srv.Shutdown(shutCtx), health.Shutdown(shutCtx))
+}
+
+// newHealthServer builds the only plain port of the bridge. It answers GET on
+// one path with a status and nothing else; no other handler may be added.
+func newHealthServer(addr string) *http.Server {
+	return &http.Server{
+		Addr: addr,
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch {
+			case r.URL.Path != healthzPath:
+				w.WriteHeader(http.StatusNotFound)
+			case r.Method != http.MethodGet:
+				w.WriteHeader(http.StatusMethodNotAllowed)
+			default:
+				_, _ = w.Write([]byte(healthzBody))
+			}
+		}),
+		ReadHeaderTimeout: headerReadTimeout,
+		ReadTimeout:       headerReadTimeout,
+		IdleTimeout:       idleTimeout,
 	}
 }
 

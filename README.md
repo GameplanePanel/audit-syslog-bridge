@@ -10,8 +10,8 @@ configured collector (TCP, TCP over TLS, or UDP).
 It exists so Gameplane's [audit webhook sink](https://github.com/GameplanePanel/Gameplane/blob/master/docs/install.md#audit-log) can
 reach a syslog/SIEM endpoint, but it is deliberately **schema-agnostic**: it
 forwards the received body as the syslog `MSG` without parsing it, so it works
-for any JSON-webhook source, not just audit events. Nothing in it is
-Gameplane-specific.
+for any JSON body, not just audit events. What is Gameplane-specific is who may
+call it: the intake is mTLS and lets in the certificate of the Gameplane API only.
 
 ## Behavior
 
@@ -24,7 +24,7 @@ Gameplane-specific.
     and tabs) becomes a space, so each event stays one line and cannot inject
     terminal escapes or extra records. Invalid UTF-8 bytes become U+FFFD. A body
     that is empty after trimming gets `400`.
-- `GET /healthz` → `200 ok` (for Kubernetes probes).
+- `GET /healthz` → `200 ok`, on the intake and on the plain health port (for Kubernetes probes). The health port answers nothing else.
 - Other methods → `405`; empty body or a body over 64 KiB → `400`; a
   configured-but-mismatched auth header → `401`; a record too large for one UDP
   datagram → `413`; any other failed forward to the collector → `502`.
@@ -78,7 +78,9 @@ unless `ALLOW_UNAUTHENTICATED=true` is set, which accepts any POST.
 
 | Var | Default | Meaning |
 |---|---|---|
-| `LISTEN_ADDR` | `:8514` | HTTP listen address |
+| `LISTEN_ADDR` | `:8515` | mTLS listen address of the intake |
+| `HEALTH_ADDR` | `:8081` | plain listen address of the health port, status only |
+| `PKI_DIR` | — (**required**) | folder with the bridge's certificate (`tls.crt`, `tls.key`) and the authority of its callers (`ca.crt`); read again for every new connection |
 | `SYSLOG_ADDR` | — (**required**) | collector `host:port` |
 | `SYSLOG_NETWORK` | `tcp` | `tcp` or `udp` |
 | `SYSLOG_TLS` | `false` | `true` wraps a `tcp` connection in (verified) TLS; any value other than `true`, `false` or empty stops startup |
@@ -91,12 +93,15 @@ unless `ALLOW_UNAUTHENTICATED=true` is set, which accepts any POST.
 
 ## Run via the Helm chart
 
-The chart deploys this automatically when you set
-`api.audit.webhook.syslogBridge.enabled=true` and a collector address — see the
-[install docs](https://github.com/GameplanePanel/Gameplane/blob/master/docs/install.md#audit-log). Standalone:
+The add-on chart `gameplane-audit-syslog-bridge` deploys it and mounts its
+certificate; see the
+[install docs](https://github.com/GameplanePanel/Gameplane/blob/master/docs/install.md#audit-log).
+The bridge has no plain intake, so running it on its own needs a certificate of
+an authority whose `api` certificate the sender presents:
 
 ```sh
-docker run -p 8514:8514 \
+docker run -p 8515:8515 -v /path/to/pki:/pki:ro \
+  -e PKI_DIR=/pki \
   -e SYSLOG_ADDR=syslog.example:514 \
   -e AUTH_HEADER="Bearer <your token>" \
   ghcr.io/gameplanepanel/gameplane/audit-syslog-bridge:edge

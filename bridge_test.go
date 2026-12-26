@@ -610,7 +610,8 @@ func TestServe_ConfigError(t *testing.T) {
 func TestServe_ShutsDownOnContextCancel(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cfg := config{
-		listen: "127.0.0.1:0", syslogAddr: "127.0.0.1:9", network: "tcp",
+		listen: "127.0.0.1:0", health: "127.0.0.1:0", pkiDir: newTestCA(t).folder(t, identityOf("audit-bridge")),
+		syslogAddr: "127.0.0.1:9", network: "tcp",
 		appName: "x", facility: "local0", severity: "info", dialTimeout: time.Second,
 	}
 	done := make(chan error, 1)
@@ -631,7 +632,7 @@ func TestServe_ShutsDownOnContextCancel(t *testing.T) {
 
 func TestLoadConfig_Defaults(t *testing.T) {
 	for _, k := range []string{
-		"LISTEN_ADDR", "SYSLOG_ADDR", "SYSLOG_NETWORK", "SYSLOG_TLS",
+		"LISTEN_ADDR", "HEALTH_ADDR", "SYSLOG_ADDR", "SYSLOG_NETWORK", "SYSLOG_TLS",
 		"APP_NAME", "FACILITY", "SEVERITY", "SYSLOG_HOSTNAME", "AUTH_HEADER",
 	} {
 		// t.Setenv registers restoration of the prior value; immediately
@@ -642,7 +643,7 @@ func TestLoadConfig_Defaults(t *testing.T) {
 		}
 	}
 	cfg := loadConfig()
-	if cfg.listen != ":8514" || cfg.network != "tcp" || cfg.appName != "gameplane-audit" ||
+	if cfg.listen != ":8515" || cfg.health != ":8081" || cfg.network != "tcp" || cfg.appName != "gameplane-audit" ||
 		cfg.facility != "local0" || cfg.severity != "info" {
 		t.Errorf("unexpected defaults: %+v", cfg)
 	}

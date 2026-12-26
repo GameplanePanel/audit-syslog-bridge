@@ -7,21 +7,22 @@
 
 ## Purpose
 
-Optional, schema-agnostic HTTP-JSON → RFC 5424 syslog relay. Sits behind the API's audit webhook sink (`api.audit.webhook.syslogBridge.enabled`) to forward audit events to a syslog/SIEM collector, but works for *any* JSON webhook source — nothing is Gameplane-specific.
+Optional, schema-agnostic HTTP-JSON → RFC 5424 syslog relay. Sits behind the API's audit webhook sink (add-on chart `gameplane-audit-syslog-bridge`) to forward audit events to a syslog/SIEM collector. It does not look at the body, so the relay itself is generic; its intake lets in the Gameplane API only (see Auth).
 
 ## Responsibilities
 
-- Listen on HTTP, accept `POST /` with a JSON body, forward it as one RFC 5424 syslog record
+- Listen on HTTPS with a client certificate required (mTLS), accept `POST /` with a JSON body, forward it as one RFC 5424 syslog record
 - Encode the received timestamp, hostname, app-name, and collapse the JSON body to a single-line MSG field
 - Frame the message for the wire: RFC 6587 octet-counting (`<len> <msg>`) for TCP (reliable stream framing), bare message for UDP (one datagram)
 - Maintain a lazily-dialed, reused syslog connection; before reusing a TCP connection, check that the collector has not closed it and redial if it has; reconnect once on write error (except for a record too large for one UDP datagram)
 - Bound each write with a deadline (default 5s) to prevent a hung collector from blocking the HTTP handler indefinitely
-- Provide `/healthz` for Kubernetes probes
+- Provide `/healthz` for Kubernetes probes on a plain port of its own that answers a status and nothing else
+- Refuse to start without its certificate (`PKI_DIR`)
 - Check the `Authorization` header on POST / against `AUTH_HEADER` when it is set; refuse to start without `AUTH_HEADER` unless `ALLOW_UNAUTHENTICATED=true`
 
 ## Non-goals / boundaries
 
-NOT Gameplane-specific — forwards the received JSON body as the syslog MSG without parsing it (surrounding whitespace trimmed, control characters replaced by spaces), so it does not understand the Gameplane audit schema. Works equally well as a generic webhook-to-syslog relay for any source. See README.md for config/run instructions.
+NOT Gameplane-specific — forwards the received JSON body as the syslog MSG without parsing it (surrounding whitespace trimmed, control characters replaced by spaces), so it does not understand the Gameplane audit schema. See README.md for config/run instructions.
 
 ## Directory & package layout
 
@@ -31,14 +32,17 @@ Single flat package (`main`), split by concern:
 - `config.go`: environment variable names and defaults, `config`, `loadConfig`, `checkEnv`, `envOr`, `requireAuth`
 - `syslog.go`: facility/severity tables, RFC 5424 field validation, `buildSyslog` (header + control-character scrub), `frameFor` (RFC 6587 octet counting)
 - `forwarder.go`: the collector connection (`forwarder`: lazy dial, reuse, liveness probe, one reconnect, per-frame write deadline)
-- `server.go`: intake limits and timeouts, the per-request forwarding deadline, `server`/`newServer` (config validation), the HTTP handler and `/healthz`, `authMatches`, `serve`/`newHTTPServer`
+- `server.go`: intake limits and timeouts, the per-request forwarding deadline, `server`/`newServer` (config validation), the HTTP handler and `/healthz`, `authMatches`, `serve`/`newHTTPServer`, `newHealthServer`
+- `tls.go`: the intake's certificate (`intakeTLS`, read again per connection) and the check of the caller's role (`fromAPI`)
 - `peek_linux.go` / `peek_other.go`: non-blocking `MSG_PEEK` liveness check on Linux, stub elsewhere
-- Tests: `bridge_test.go` (end-to-end handler, forwarder and lifecycle tests) plus one `<file>_test.go` for each source file except `main.go` and `peek_other.go` (`config_test.go`, `syslog_test.go`, `forwarder_test.go`, `server_test.go`, `peek_linux_test.go`), `config_check_test.go` (startup checks), `deadline_test.go` (per-request forwarding deadline), `tls_drop_test.go` (dropping a stalled TLS connection without delay) and `udp_oversize_test.go` (a record too large for one UDP datagram)
+- Tests: `bridge_test.go` (end-to-end handler, forwarder and lifecycle tests) plus one `<file>_test.go` for each source file except `main.go` and `peek_other.go` (`config_test.go`, `syslog_test.go`, `forwarder_test.go`, `server_test.go`, `peek_linux_test.go`), `tls_test.go` with `certs_test.go` (callers let in and refused, missing certificate, health port), `config_check_test.go` (startup checks), `deadline_test.go` (per-request forwarding deadline), `tls_drop_test.go` (dropping a stalled TLS connection without delay) and `udp_oversize_test.go` (a record too large for one UDP datagram)
 - `go.mod` (own module, not in Gameplane's `go.work`; stdlib only), `Dockerfile` (built from the Gameplane repository root), `README.md`
 
 ## External interface / contracts
 
-**HTTP endpoints:**
+**Listeners:** the intake (`LISTEN_ADDR`, `:8515`, mTLS) and the health port (`HEALTH_ADDR`, `:8081`, plain, `GET /healthz` only: `404` for other paths and `405` for other methods, both with an empty body).
+
+**Intake endpoints:**
 - `POST /` — forward JSON body as syslog record
   - Request: any Content-Type, JSON body up to 64 KiB
   - Response: `204 No Content` (record written to collector connection; best effort, may be lost if collector closes concurrently); `400 Bad Request` if body empty, unreadable or over 64 KiB; `401 Unauthorized` if `AUTH_HEADER` is set and does not match; `405 Method Not Allowed` for GET/other; `413 Request Entity Too Large` if the record is too large for one UDP datagram (permanent: the sender should not retry it); `502 Bad Gateway` if forward to collector fails for any other reason
@@ -51,6 +55,7 @@ Single flat package (`main`), split by concern:
 - TLS: wraps TCP in verified TLS 1.2+; `SYSLOG_TLS=true` (requires `SYSLOG_NETWORK=tcp`). `SYSLOG_TLS` must be `true`, `false` or empty: any other value (such as `TRUE` or `yes`) stops startup, so a typo cannot silently send records in plaintext
 
 **Auth:**
+- Caller: TLS 1.3 with a client certificate of the authority in `ca.crt` whose one URI is `spiffe://gameplane.internal/ns/<namespace>/part/api`. Any other caller is refused in the handshake. Files are read again for each new connection; damaged ones refuse new connections
 - Shared token: when the `AUTH_HEADER` environment variable is set, the HTTP request `Authorization` header must match exactly (constant-time comparison of SHA-256 digests); without it the relay refuses to start unless `ALLOW_UNAUTHENTICATED=true`, which accepts any POST
 
 ## Key invariants
@@ -70,7 +75,7 @@ Single flat package (`main`), split by concern:
 
 ## Security considerations
 
-- **Auth boundary:** shared token (`AUTH_HEADER` env var) gates who may inject records (constant-time comparison; required unless `ALLOW_UNAUTHENTICATED=true` opts in to an open intake)
+- **Auth boundary:** the caller's certificate (role `api`), then the shared token (`AUTH_HEADER` env var) gates who may inject records (token: constant-time comparison; required unless `ALLOW_UNAUTHENTICATED=true` opts in to an open intake)
 - **TLS transport:** `SYSLOG_TLS=true` wraps the TCP connection in verified TLS 1.2+, protecting audit events in transit
 - **Trust boundary:** API ← audit-syslog-bridge ← SIEM/syslog collector. The bridge forwards each body once (not parsed; whitespace trimmed and control characters replaced) and is stateless, so it does not amplify or replay events
 - **DoS mitigation:** inbound body capped at 64 KiB; each request must arrive in full (headers and body) within 15 s (`http.Server.ReadTimeout`, with a 10 s header bound) and idle keep-alive connections close after 120 s; the per-frame write deadline and the 10 s per-request forwarding deadline bound the collector side, so a misbehaving client/collector cannot wedge the process
@@ -84,4 +89,4 @@ Single flat package (`main`), split by concern:
 - [`README.md`](README.md) — behavior table, config env-vars, transport tradeoffs, run instructions
 - [`docs/security.md`](https://github.com/GameplanePanel/Gameplane/blob/master/docs/security.md) — audit integrity, threat model, pre-auth privacy (login page anonymity is separate; the bridge sits behind auth)
 - [`docs/install.md#audit-log`](https://github.com/GameplanePanel/Gameplane/blob/master/docs/install.md#audit-log) — Helm values to enable syslog-bridge, auth-header Secret wiring
-- API audit webhook sink (`api/internal/audit/audit.go`) — `WebhookSink` calls `POST http://gameplane-audit-syslog-bridge.<namespace>.svc:8514/` with audit events
+- API audit webhook sink (`api/internal/audit/audit.go`) — `WebhookSink` calls `POST https://gameplane-audit-syslog-bridge.<namespace>.svc:8515/` with audit events

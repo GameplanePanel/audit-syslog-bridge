@@ -23,5 +23,5 @@ FROM gcr.io/distroless/static:nonroot
 WORKDIR /
 COPY --from=build /out/audit-syslog-bridge /audit-syslog-bridge
 USER 65532:65532
-EXPOSE 8514
+EXPOSE 8515 8081
 ENTRYPOINT ["/audit-syslog-bridge"]
