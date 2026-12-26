@@ -91,8 +91,17 @@ unless `ALLOW_UNAUTHENTICATED=true` is set, which accepts any POST.
 
 ## Run via the Helm chart
 
-The chart deploys this automatically when you set
-`api.audit.webhook.syslogBridge.enabled=true` and a collector address — see the
+The bridge is an add-on chart, installed next to Gameplane at the same version
+and in the same namespace:
+
+```sh
+helm install gameplane-audit-syslog-bridge \
+  oci://ghcr.io/gameplanepanel/charts/gameplane-audit-syslog-bridge \
+  --version <Gameplane version> --namespace gameplane-system \
+  --set syslog.addr=syslog.example:514
+```
+
+The API sends its audit events to it by itself. See the
 [install docs](https://github.com/GameplanePanel/Gameplane/blob/master/docs/install.md#audit-log). Standalone:
 
 ```sh
