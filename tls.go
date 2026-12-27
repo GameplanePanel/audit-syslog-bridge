@@ -37,11 +37,12 @@ func intakeTLS(dir string) (*tls.Config, error) {
 	if dir == "" {
 		return nil, fmt.Errorf("%s is required: the folder with %s, %s and %s", envPKIDir, certFile, keyFile, caFile)
 	}
-	config, err := loadIntakeTLS(dir)
+	load := func() (*tls.Config, error) { return loadIntakeTLS(dir) }
+	config, err := againIfMissing(load)
 	if err != nil {
 		return nil, err
 	}
-	config.GetConfigForClient = func(*tls.ClientHelloInfo) (*tls.Config, error) { return loadIntakeTLS(dir) }
+	config.GetConfigForClient = func(*tls.ClientHelloInfo) (*tls.Config, error) { return againIfMissing(load) }
 	return config, nil
 }
 
