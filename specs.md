@@ -88,5 +88,5 @@ Single flat package (`main`), split by concern:
 
 - [`README.md`](README.md) — behavior table, config env-vars, transport tradeoffs, run instructions
 - [`docs/security.md`](https://github.com/GameplanePanel/Gameplane/blob/master/docs/security.md) — audit integrity, threat model, pre-auth privacy (login page anonymity is separate; the bridge sits behind auth)
-- [`docs/install.md#audit-log`](https://github.com/GameplanePanel/Gameplane/blob/master/docs/install.md#audit-log) — Helm values to enable syslog-bridge, auth-header Secret wiring
+- [`docs/install.md#audit-log`](https://github.com/GameplanePanel/Gameplane/blob/master/docs/install.md#audit-log) — how to install the add-on, auth-header Secret wiring
 - API audit webhook sink (`api/internal/audit/audit.go`) — `WebhookSink` calls `POST https://gameplane-audit-syslog-bridge.<namespace>.svc:8515/` with audit events

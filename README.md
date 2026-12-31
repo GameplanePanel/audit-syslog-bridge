@@ -93,9 +93,20 @@ unless `ALLOW_UNAUTHENTICATED=true` is set, which accepts any POST.
 
 ## Run via the Helm chart
 
-The add-on chart `gameplane-audit-syslog-bridge` deploys it and mounts its
-certificate; see the
+The bridge is an add-on chart, installed next to Gameplane at the same version
+and in the same namespace:
+
+```sh
+helm install gameplane-audit-syslog-bridge \
+  oci://ghcr.io/gameplanepanel/charts/gameplane-audit-syslog-bridge \
+  --version <Gameplane version> --namespace gameplane-system \
+  --set syslog.addr=syslog.example:514
+```
+
+The chart mounts the bridge's certificate, and the API sends its audit events to
+it by itself. See the
 [install docs](https://github.com/GameplanePanel/Gameplane/blob/master/docs/install.md#audit-log).
+
 The bridge has no plain intake, so running it on its own needs a certificate of
 an authority whose `api` certificate the sender presents:
 
