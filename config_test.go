@@ -6,6 +6,8 @@ import (
 
 func TestLoadConfig_ReadsEveryVariable(t *testing.T) {
 	t.Setenv(envListenAddr, "127.0.0.1:9000")
+	t.Setenv(envHealthAddr, "127.0.0.1:9001")
+	t.Setenv(envPKIDir, "/pki")
 	t.Setenv(envSyslogAddr, "collector:6514")
 	t.Setenv(envSyslogNetwork, networkUDP)
 	t.Setenv(envSyslogTLS, envTrue)
@@ -18,7 +20,7 @@ func TestLoadConfig_ReadsEveryVariable(t *testing.T) {
 
 	cfg := loadConfig()
 	want := config{
-		listen: "127.0.0.1:9000", syslogAddr: "collector:6514", network: networkUDP,
+		listen: "127.0.0.1:9000", health: "127.0.0.1:9001", pkiDir: "/pki", syslogAddr: "collector:6514", network: networkUDP,
 		useTLS: true, appName: "app", facility: "auth", severity: "warning",
 		hostname: "node-7", authHeader: "Bearer t", allowUnauth: true,
 		dialTimeout: defaultDialTimeout, readTimeout: defaultReadTimeout,

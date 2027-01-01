@@ -11,6 +11,8 @@ import (
 // Environment variable names read by loadConfig.
 const (
 	envListenAddr     = "LISTEN_ADDR"
+	envHealthAddr     = "HEALTH_ADDR"
+	envPKIDir         = "PKI_DIR"
 	envSyslogAddr     = "SYSLOG_ADDR"
 	envSyslogNetwork  = "SYSLOG_NETWORK"
 	envSyslogTLS      = "SYSLOG_TLS"
@@ -39,7 +41,8 @@ const (
 // Defaults for unset environment variables, and the fixed collector dial (and
 // per-frame write) timeout.
 const (
-	defaultListenAddr  = ":8514"
+	defaultListenAddr  = ":8515"
+	defaultHealthAddr  = ":8081"
 	defaultNetwork     = networkTCP
 	defaultAppName     = "gameplane-audit"
 	defaultFacility    = "local0"
@@ -48,7 +51,12 @@ const (
 )
 
 type config struct {
-	listen     string
+	listen string
+	// health is the address of the plain port for the kubelet's probe, which
+	// answers a status only.
+	health string
+	// pkiDir holds the bridge's certificate and the authority of its callers.
+	pkiDir     string
 	syslogAddr string
 	network    string // tcp | udp
 	useTLS     bool
@@ -67,6 +75,8 @@ type config struct {
 func loadConfig() config {
 	return config{
 		listen:      envOr(envListenAddr, defaultListenAddr),
+		health:      envOr(envHealthAddr, defaultHealthAddr),
+		pkiDir:      envOr(envPKIDir, ""),
 		syslogAddr:  envOr(envSyslogAddr, ""),
 		network:     envOr(envSyslogNetwork, defaultNetwork),
 		useTLS:      envOr(envSyslogTLS, "") == envTrue,
